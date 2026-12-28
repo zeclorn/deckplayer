@@ -17,7 +17,8 @@ public:
         PathRole,
         DirectoryRole,
         PlayableRole,
-        HiddenRole
+        HiddenRole,
+        KindRole
     };
     Q_ENUM(Roles)
 
@@ -31,15 +32,25 @@ public:
     bool showHidden() const;
 
     Q_INVOKABLE bool canGoUp() const;
+    Q_INVOKABLE int indexOfPath(const QString &path) const;
+
+    // "video", "photo", "raw" or empty, from the file extension
+    static QString mediaKind(const QString &path);
+    // The files that open in the same viewer as this one, in list order
+    QStringList siblings(const QString &path) const;
 
 public slots:
     void setCurrentPath(const QString &path);
     void setShowHidden(bool showHidden);
     void goUp();
+    // Reads the current folder again
+    void refresh();
 
 signals:
     void currentPathChanged();
     void showHiddenChanged();
+    void aboutToRefresh();
+    void refreshed();
 
 private:
     struct Entry {
@@ -48,10 +59,10 @@ private:
         bool isDirectory = false;
         bool isPlayable = false;
         bool isHidden = false;
+        QString kind;
     };
 
     void reload();
-    static bool isLikelyMediaFile(const QFileInfo &fileInfo);
     static bool entryLessThan(const Entry &left, const Entry &right);
 
     QVector<Entry> m_entries;

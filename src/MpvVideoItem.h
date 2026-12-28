@@ -24,6 +24,7 @@ class MpvVideoItem : public QQuickFramebufferObject
     Q_PROPERTY(QString subtitleTrackLabel READ subtitleTrackLabel NOTIFY subtitleTrackLabelChanged)
     Q_PROPERTY(QString audioTrackLabel READ audioTrackLabel NOTIFY audioTrackLabelChanged)
     Q_PROPERTY(int volume READ volume NOTIFY volumeChanged)
+    Q_PROPERTY(QString hardwareDecoder READ hardwareDecoder NOTIFY hardwareDecoderChanged)
 
 public:
     explicit MpvVideoItem(QQuickItem *parent = nullptr);
@@ -47,10 +48,12 @@ public:
     QString subtitleTrackLabel() const;
     QString audioTrackLabel() const;
     int volume() const;
+    QString hardwareDecoder() const;
 
     Q_INVOKABLE void togglePause();
-    Q_INVOKABLE void seekForward();
-    Q_INVOKABLE void seekBackward();
+    Q_INVOKABLE void seekBy(int seconds);
+    // exact = false jumps to the nearest keyframe, which is fast enough for scrubbing
+    Q_INVOKABLE void seekTo(qint64 positionMs, bool exact);
     Q_INVOKABLE void cycleSubtitles();
     Q_INVOKABLE void cycleAudioTracks();
     Q_INVOKABLE void volumeUp();
@@ -68,6 +71,7 @@ signals:
     void subtitleTrackLabelChanged();
     void audioTrackLabelChanged();
     void volumeChanged();
+    void hardwareDecoderChanged();
     void playbackFinished();
     void playbackStopped();
 
@@ -110,6 +114,8 @@ private:
     qint64 m_durationMs = 0;
     QString m_subtitleTrackLabel = QStringLiteral("Subtitles Off");
     QString m_audioTrackLabel;
+    QString m_hardwareDecoder;
     int m_volume = 100;
+    int m_renderFd = -1;
     bool m_intentionalStop = false;
 };

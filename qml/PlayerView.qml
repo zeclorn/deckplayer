@@ -15,6 +15,14 @@ FocusScope {
     property bool controlsVisible: true
     property bool confirmingExit: false
 
+    // While scrubbing, the bar shows the target and mpv follows it
+    property bool scrubbing: false
+    property int keyRepeats: 0
+    property double scrubMs: 0
+    property double lastScrubSeekMs: 0
+    readonly property double shownMs: scrubbing || settleTimer.running ? scrubMs : player.positionMs
+    readonly property bool stickScrub: AppState.playerVisible && player.loaded && ControllerInput.rightX !== 0
+
     Connections {
         target: AppState
 
@@ -68,16 +76,72 @@ FocusScope {
         player.togglePause()
     }
 
-    function seekBackwardWithOsd() {
-        showControls()
-        player.seekBackward()
-        showOsd("-10s")
+    // Never jumps past the end, because that would close the video
+    function seekWithOsd(seconds, fast) {
+        if (player.durationMs > 0) {
+            scrubMs = Math.max(0, Math.min(player.durationMs - 1500, shownMs + seconds * 1000))
+            settleTimer.restart()
+            player.seekTo(scrubMs, !fast)
+        } else {
+            player.seekBy(seconds)
+        }
+        const size = Math.abs(seconds)
+        showOsd((seconds < 0 ? "-" : "+") + (size >= 60 ? size / 60 + " min" : size + " s"))
     }
 
-    function seekForwardWithOsd() {
+    // Holding a direction speeds up: 10 s, then 30 s, then 1 min per step
+    function seekHeld(direction, repeats) {
+        seekWithOsd(direction * (repeats < 4 ? 10 : repeats < 10 ? 30 : 60), repeats > 0)
+    }
+
+    function beginScrub() {
+        if (!scrubbing) {
+            scrubMs = player.positionMs
+            scrubbing = true
+        }
         showControls()
-        player.seekForward()
-        showOsd("+10s")
+    }
+
+    function scrubTo(positionMs) {
+        scrubMs = Math.max(0, Math.min(player.durationMs - 500, positionMs))
+        showControls()
+        if (Date.now() - lastScrubSeekMs > 150) {
+            lastScrubSeekMs = Date.now()
+            player.seekTo(scrubMs, false)
+        }
+    }
+
+    function endScrub() {
+        if (scrubbing) {
+            player.seekTo(scrubMs, true)
+            settleTimer.restart()
+            scrubbing = false
+            showControls()
+        }
+    }
+
+    onStickScrubChanged: stickScrub ? beginScrub() : endScrub()
+
+    // Right stick: full deflection crosses the video in about 15 seconds
+    FrameAnimation {
+        running: root.stickScrub
+        onTriggered: {
+            const x = ControllerInput.rightX
+            const speed = Math.max(20000, player.durationMs / 15)
+            root.scrubTo(root.scrubMs + x * Math.abs(x) * speed * Math.min(frameTime, 0.1))
+        }
+    }
+
+    Timer {
+        id: settleTimer
+        interval: 350
+    }
+
+    function openAdjacent(delta) {
+        savePosition()
+        if (!AppState.openAdjacent(delta)) {
+            showOsd(delta > 0 ? "Last video in this folder" : "First video in this folder")
+        }
     }
 
     function volumeUpWithOsd() {
@@ -111,7 +175,7 @@ FocusScope {
         controlsFadeTimer.restart()
     }
 
-    function savePositionAndClose() {
+    function savePosition() {
         if (player.loaded && player.positionMs > 5000 && player.durationMs > 0) {
             const nearEnd = player.positionMs >= player.durationMs * 0.95
             if (nearEnd) {
@@ -120,6 +184,10 @@ FocusScope {
                 AppState.savePlaybackPosition(AppState.currentMediaPath, player.positionMs)
             }
         }
+    }
+
+    function savePositionAndClose() {
+        savePosition()
         confirmingExit = false
         exitConfirmTimer.stop()
         AppState.closePlayer()
@@ -156,7 +224,7 @@ FocusScope {
     Timer {
         id: controlsFadeTimer
         interval: 2400
-        onTriggered: root.controlsVisible = false
+        onTriggered: root.controlsVisible = player.paused || root.scrubbing
     }
 
     Timer {
@@ -195,10 +263,18 @@ FocusScope {
                 if (root.shouldAcceptPrimaryAction()) {
                     root.togglePauseWithOsd()
                 }
-            } else if (action === "left" || action === "leftShoulder") {
-                root.seekBackwardWithOsd()
-            } else if (action === "right" || action === "rightShoulder") {
-                root.seekForwardWithOsd()
+            } else if (action === "left") {
+                root.seekHeld(-1, ControllerInput.repeatCount)
+            } else if (action === "right") {
+                root.seekHeld(1, ControllerInput.repeatCount)
+            } else if (action === "leftShoulder") {
+                root.seekWithOsd(-60)
+            } else if (action === "rightShoulder") {
+                root.seekWithOsd(60)
+            } else if (action === "leftTrigger" || action === "rightTrigger") {
+                if (ControllerInput.repeatCount === 0) {
+                    root.openAdjacent(action === "leftTrigger" ? -1 : 1)
+                }
             } else if (action === "up") {
                 root.volumeUpWithOsd()
             } else if (action === "down") {
@@ -237,11 +313,25 @@ FocusScope {
                 root.togglePauseWithOsd()
             }
             event.accepted = true
-        } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Q) {
-            root.seekBackwardWithOsd()
+        } else if (event.key === Qt.Key_Left) {
+            root.keyRepeats = event.isAutoRepeat ? root.keyRepeats + 1 : 0
+            root.seekHeld(-1, root.keyRepeats / 5)
             event.accepted = true
-        } else if (event.key === Qt.Key_Right || event.key === Qt.Key_E) {
-            root.seekForwardWithOsd()
+        } else if (event.key === Qt.Key_Right) {
+            root.keyRepeats = event.isAutoRepeat ? root.keyRepeats + 1 : 0
+            root.seekHeld(1, root.keyRepeats / 5)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Q) {
+            root.seekWithOsd(-60)
+            event.accepted = true
+        } else if (event.key === Qt.Key_E) {
+            root.seekWithOsd(60)
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageUp) {
+            root.openAdjacent(-1)
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageDown) {
+            root.openAdjacent(1)
             event.accepted = true
         } else if (event.key === Qt.Key_Up) {
             root.volumeUpWithOsd()
@@ -326,7 +416,7 @@ FocusScope {
             anchors.right: parent.right
             anchors.top: parent.top
             height: 100
-            color: "#05080bcc"
+            color: "#cc05080b"
 
             RowLayout {
                 anchors.fill: parent
@@ -357,58 +447,103 @@ FocusScope {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 118
-            color: "#05080bcc"
+            height: 168
+            color: "#cc05080b"
 
-            RowLayout {
+            ColumnLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 40
                 anchors.rightMargin: 40
-                spacing: 14
+                anchors.topMargin: 14
+                anchors.bottomMargin: 14
+                spacing: 6
 
-                Button {
-                    text: player.paused ? "Play" : "Pause"
-                    onClicked: root.togglePauseWithOsd()
-                }
-
-                Button {
-                    text: "-10s"
-                    onClicked: root.seekBackwardWithOsd()
-                }
-
-                Button {
-                    text: "+10s"
-                    onClicked: root.seekForwardWithOsd()
-                }
-
-                Button {
-                    text: "Vol -"
-                    onClicked: root.volumeDownWithOsd()
-                }
-
-                Button {
-                    text: "Vol +"
-                    onClicked: root.volumeUpWithOsd()
-                }
-
-                Button {
-                    text: "Subtitles"
-                    onClicked: root.cycleSubtitlesWithOsd()
-                }
-
-                Button {
-                    text: "Audio"
-                    onClicked: root.cycleAudioWithOsd()
-                }
-
-                Item {
+                RowLayout {
                     Layout.fillWidth: true
+                    spacing: 22
+
+                    Label {
+                        text: AppState.formatDuration(root.shownMs)
+                        color: "#f4f7fb"
+                        font.pixelSize: 24
+                        font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignRight
+                        Layout.minimumWidth: 90
+                    }
+
+                    SeekBar {
+                        Layout.fillWidth: true
+                        positionMs: root.shownMs
+                        durationMs: player.durationMs
+                        highlighted: root.scrubbing
+                        onDragStarted: root.beginScrub()
+                        onDragged: positionMs => root.scrubTo(positionMs)
+                        onDragFinished: root.endScrub()
+                    }
+
+                    Label {
+                        text: AppState.formatDuration(player.durationMs)
+                        color: "#ced9e5"
+                        font.pixelSize: 24
+                        Layout.minimumWidth: 90
+                    }
                 }
 
-                Label {
-                    text: AppState.formatDuration(player.positionMs) + " / " + AppState.formatDuration(player.durationMs)
-                    color: "#f4f7fb"
-                    font.pixelSize: 20
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 14
+
+                    Button {
+                        focusPolicy: Qt.NoFocus
+                        text: player.paused ? "Play" : "Pause"
+                        onClicked: root.togglePauseWithOsd()
+                    }
+
+                    Button {
+                        focusPolicy: Qt.NoFocus
+                        text: "-10s"
+                        onClicked: root.seekWithOsd(-10)
+                    }
+
+                    Button {
+                        focusPolicy: Qt.NoFocus
+                        text: "+10s"
+                        onClicked: root.seekWithOsd(10)
+                    }
+
+                    Button {
+                        focusPolicy: Qt.NoFocus
+                        text: "Vol -"
+                        onClicked: root.volumeDownWithOsd()
+                    }
+
+                    Button {
+                        focusPolicy: Qt.NoFocus
+                        text: "Vol +"
+                        onClicked: root.volumeUpWithOsd()
+                    }
+
+                    Button {
+                        focusPolicy: Qt.NoFocus
+                        text: "Subtitles"
+                        onClicked: root.cycleSubtitlesWithOsd()
+                    }
+
+                    Button {
+                        focusPolicy: Qt.NoFocus
+                        text: "Audio"
+                        onClicked: root.cycleAudioWithOsd()
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                    }
+
+                    Label {
+                        text: "◀ ▶ 10 s (hold = faster)     Right stick Scrub     LB/RB 1 min     LT/RT Previous/next"
+                        color: "#93a7bb"
+                        font.pixelSize: 17
+                    }
                 }
             }
         }
@@ -429,7 +564,7 @@ FocusScope {
             anchors.fill: parent
             anchors.margins: 2
             radius: 22
-            color: "#000000b0"
+            color: "#b0000000"
         }
 
         Column {
@@ -462,11 +597,11 @@ FocusScope {
     Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 138
+        anchors.bottomMargin: 190
         width: Math.min(parent.width - 80, Math.max(260, osdLabel.implicitWidth + 44))
         height: 58
         radius: 16
-        color: "#05080bdd"
+        color: "#dd05080b"
         border.width: 1
         border.color: "#385168"
         opacity: root.osdVisible ? 1 : 0
