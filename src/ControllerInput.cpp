@@ -1,12 +1,26 @@
 #include "ControllerInput.h"
 
 #include <QDebug>
+#include <cstdlib>
 
 namespace {
 
 constexpr int kAxisDeadzone = 16000;
+constexpr int kTriggerThreshold = 12000;
+constexpr int kStickDeadzone = 7000;
 constexpr qint64 kInitialRepeatDelayMs = 500;
 constexpr qint64 kRepeatIntervalMs = 180;
+
+qreal stickValue(int raw)
+{
+    const int magnitude = std::abs(raw);
+    if (magnitude <= kStickDeadzone) {
+        return 0.0;
+    }
+
+    const qreal value = qMin(1.0, qreal(magnitude - kStickDeadzone) / (32767 - kStickDeadzone));
+    return raw < 0 ? -value : value;
+}
 
 int directionIndex(ControllerInput::Direction direction)
 {
@@ -24,6 +38,10 @@ QString actionForDirection(ControllerInput::Direction direction)
         return QStringLiteral("left");
     case ControllerInput::Direction::Right:
         return QStringLiteral("right");
+    case ControllerInput::Direction::LeftTrigger:
+        return QStringLiteral("leftTrigger");
+    case ControllerInput::Direction::RightTrigger:
+        return QStringLiteral("rightTrigger");
     case ControllerInput::Direction::Count:
         break;
     }
@@ -37,6 +55,8 @@ ControllerInput::ControllerInput(QObject *parent)
     : QObject(parent)
 {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    // Otherwise SDL swallows SIGTERM, and the app can only be killed
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
 
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) != 0) {
         qWarning() << "SDL controller initialization failed:" << SDL_GetError();
@@ -70,6 +90,32 @@ bool ControllerInput::available() const
 QString ControllerInput::controllerName() const
 {
     return m_controllerName;
+}
+
+int ControllerInput::repeatCount() const
+{
+    return m_repeatCount;
+}
+
+qreal ControllerInput::rightX() const
+{
+    return m_rightX;
+}
+
+qreal ControllerInput::rightY() const
+{
+    return m_rightY;
+}
+
+void ControllerInput::setRightStick(qreal x, qreal y)
+{
+    if (m_rightX == x && m_rightY == y) {
+        return;
+    }
+
+    m_rightX = x;
+    m_rightY = y;
+    emit rightStickChanged();
 }
 
 void ControllerInput::openInitialControllers()
@@ -114,6 +160,7 @@ void ControllerInput::closeController(SDL_JoystickID instanceId)
     m_controllerName.clear();
     m_directionPressed.fill(false);
     m_nextRepeatMs.fill(0);
+    setRightStick(0, 0);
     updateControllerState();
     openInitialControllers();
 }
@@ -214,6 +261,14 @@ void ControllerInput::handleControllerAxis(const SDL_ControllerAxisEvent &event)
     } else if (event.axis == SDL_CONTROLLER_AXIS_LEFTY) {
         setDirectionPressed(Direction::Up, event.value < -kAxisDeadzone);
         setDirectionPressed(Direction::Down, event.value > kAxisDeadzone);
+    } else if (event.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) {
+        setDirectionPressed(Direction::LeftTrigger, event.value > kTriggerThreshold);
+    } else if (event.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+        setDirectionPressed(Direction::RightTrigger, event.value > kTriggerThreshold);
+    } else if (event.axis == SDL_CONTROLLER_AXIS_RIGHTX) {
+        setRightStick(stickValue(event.value), m_rightY);
+    } else if (event.axis == SDL_CONTROLLER_AXIS_RIGHTY) {
+        setRightStick(m_rightX, stickValue(event.value));
     }
 }
 
@@ -225,6 +280,7 @@ void ControllerInput::setDirectionPressed(Direction direction, bool pressed)
     }
 
     m_directionPressed[index] = pressed;
+    m_repeatCounts[index] = 0;
     if (pressed) {
         m_nextRepeatMs[index] = m_repeatClock.elapsed() + kInitialRepeatDelayMs;
         emitAction(actionForDirection(direction));
@@ -242,14 +298,15 @@ void ControllerInput::repeatHeldDirections()
         }
 
         const auto direction = static_cast<Direction>(index);
-        emitAction(actionForDirection(direction));
+        emitAction(actionForDirection(direction), ++m_repeatCounts[index]);
         m_nextRepeatMs[index] = now + kRepeatIntervalMs;
     }
 }
 
-void ControllerInput::emitAction(QString action)
+void ControllerInput::emitAction(QString action, int repeatCount)
 {
     if (!action.isEmpty()) {
+        m_repeatCount = repeatCount;
         emit actionPressed(action);
     }
 }

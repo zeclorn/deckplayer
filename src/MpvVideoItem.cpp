@@ -1,5 +1,6 @@
 #include "MpvVideoItem.h"
 
+#include <QDebug>
 #include <QMetaObject>
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
@@ -10,9 +11,11 @@
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 namespace {
 
-constexpr int kSeekStepSeconds = 10;
 constexpr int kVolumeStep = 5;
 
 }
@@ -89,6 +92,10 @@ MpvVideoItem::~MpvVideoItem()
     if (m_mpv) {
         mpv_terminate_destroy(m_mpv);
         m_mpv = nullptr;
+    }
+
+    if (m_renderFd >= 0) {
+        ::close(m_renderFd);
     }
 }
 
@@ -188,14 +195,21 @@ void MpvVideoItem::togglePause()
     command({QByteArrayLiteral("cycle"), QByteArrayLiteral("pause")});
 }
 
-void MpvVideoItem::seekForward()
+void MpvVideoItem::seekBy(int seconds)
 {
-    command({QByteArrayLiteral("seek"), QByteArray::number(kSeekStepSeconds), QByteArrayLiteral("relative")});
+    command({QByteArrayLiteral("seek"), QByteArray::number(seconds), QByteArrayLiteral("relative")});
 }
 
-void MpvVideoItem::seekBackward()
+void MpvVideoItem::seekTo(qint64 positionMs, bool exact)
 {
-    command({QByteArrayLiteral("seek"), QByteArray::number(-kSeekStepSeconds), QByteArrayLiteral("relative")});
+    command({QByteArrayLiteral("seek"),
+             QByteArray::number(static_cast<double>(positionMs) / 1000.0, 'f', 3),
+             exact ? QByteArrayLiteral("absolute+exact") : QByteArrayLiteral("absolute+keyframes")});
+}
+
+QString MpvVideoItem::hardwareDecoder() const
+{
+    return m_hardwareDecoder;
 }
 
 void MpvVideoItem::cycleSubtitles()
@@ -258,7 +272,9 @@ void MpvVideoItem::processMpvEvents()
         case MPV_EVENT_END_FILE: {
             const auto *endFile = static_cast<mpv_event_end_file *>(event->data);
             const bool wasNearEnd = m_durationMs > 0 && m_positionMs >= qMax<qint64>(0, m_durationMs - 60000);
-            const bool intentional = m_intentionalStop;
+            // STOP means that we stopped it ourselves or loaded another file
+            const bool intentional = m_intentionalStop
+                || (endFile && endFile->reason == MPV_END_FILE_REASON_STOP);
             m_intentionalStop = false;
             setLoaded(false);
             setPositionMs(0);
@@ -277,7 +293,10 @@ void MpvVideoItem::processMpvEvents()
                 break;
             }
 
-            if (qstrcmp(property->name, "sid") == 0 || qstrcmp(property->name, "aid") == 0
+            if (qstrcmp(property->name, "hwdec-current") == 0) {
+                m_hardwareDecoder = propertyString(QByteArrayLiteral("hwdec-current"));
+                emit hardwareDecoderChanged();
+            } else if (qstrcmp(property->name, "sid") == 0 || qstrcmp(property->name, "aid") == 0
                     || qstrcmp(property->name, "track-list") == 0) {
                 refreshTrackLabels();
             } else if (!property->data) {
@@ -328,9 +347,12 @@ void MpvVideoItem::initializeMpv()
     mpv_set_option_string(m_mpv, "keep-open", "no");
     mpv_set_option_string(m_mpv, "osc", "no");
     mpv_set_option_string(m_mpv, "input-default-bindings", "no");
-    mpv_set_option_string(m_mpv, "hwdec", "auto-safe");
+    mpv_set_option_string(m_mpv, "hwdec", "vaapi,vaapi-copy,auto-safe");
     mpv_set_option_string(m_mpv, "vo", "libmpv");
     mpv_set_option_string(m_mpv, "force-window", "no");
+#ifdef DECKPLAYER_SELFTEST
+    mpv_set_option_string(m_mpv, "log-file", qgetenv("DECKPLAYER_MPV_LOG").constData());
+#endif
 
     mpv_set_wakeup_callback(m_mpv, &MpvVideoItem::onMpvWakeup, this);
 
@@ -347,6 +369,7 @@ void MpvVideoItem::initializeMpv()
     mpv_observe_property(m_mpv, 0, "aid", MPV_FORMAT_STRING);
     mpv_observe_property(m_mpv, 0, "track-list", MPV_FORMAT_NODE);
     mpv_observe_property(m_mpv, 0, "volume", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m_mpv, 0, "hwdec-current", MPV_FORMAT_STRING);
 }
 
 void MpvVideoItem::initializeRenderContext(QOpenGLContext *context)
@@ -360,14 +383,24 @@ void MpvVideoItem::initializeRenderContext(QOpenGLContext *context)
         &MpvVideoItem::getProcAddress,
         context
     };
+
+    // Lets VAAPI hand decoded frames to OpenGL without a copy (needs an EGL context)
+    if (m_renderFd < 0) {
+        m_renderFd = ::open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
+    }
+    mpv_opengl_drm_params_v2 drmParams {-1, 0, 0, nullptr, m_renderFd};
+
     mpv_render_param params[] = {
         {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL)},
         {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &glInitParams},
         {MPV_RENDER_PARAM_ADVANCED_CONTROL, &advancedControl},
+        {m_renderFd >= 0 ? MPV_RENDER_PARAM_DRM_DISPLAY_V2 : MPV_RENDER_PARAM_INVALID, &drmParams},
         {MPV_RENDER_PARAM_INVALID, nullptr}
     };
 
-    if (mpv_render_context_create(&m_renderContext, m_mpv, params) < 0) {
+    const int status = mpv_render_context_create(&m_renderContext, m_mpv, params);
+    if (status < 0) {
+        qWarning() << "Creating the mpv renderer failed:" << mpv_error_string(status);
         m_renderContext = nullptr;
         return;
     }

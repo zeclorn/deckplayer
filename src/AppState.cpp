@@ -72,11 +72,84 @@ void AppState::openEntry(const QString &path, bool isDirectory, bool isPlayable)
         return;
     }
 
+    if (FileBrowserModel::mediaKind(path) != QLatin1String("video")) {
+        m_currentPhotoPath = path;
+        emit currentPhotoChanged();
+        if (!m_photoVisible) {
+            m_photoVisible = true;
+            emit photoVisibleChanged();
+        }
+        return;
+    }
+
     beginPlayback(path, loadPlaybackPosition(path));
+}
+
+bool AppState::photoVisible() const
+{
+    return m_photoVisible;
+}
+
+QString AppState::currentPhotoPath() const
+{
+    return m_currentPhotoPath;
+}
+
+QString AppState::currentPhotoTitle() const
+{
+    return QFileInfo(m_currentPhotoPath).fileName();
+}
+
+QString AppState::currentPhotoPosition() const
+{
+    const QStringList paths = m_browserModel.siblings(m_currentPhotoPath);
+    return QStringLiteral("%1 / %2").arg(paths.indexOf(m_currentPhotoPath) + 1).arg(paths.size());
+}
+
+void AppState::closePhoto()
+{
+    if (!m_photoVisible) {
+        return;
+    }
+
+    m_photoVisible = false;
+    emit photoVisibleChanged();
+}
+
+void AppState::handleFileGone(const QString &oldPath, const QString &newPath)
+{
+    const qint64 position = loadPlaybackPosition(oldPath);
+    clearPlaybackPosition(oldPath);
+    if (!newPath.isEmpty()) {
+        savePlaybackPosition(newPath, position);
+    }
+
+    // The photo on screen is gone: show the next one, or the previous one at the end
+    if (m_photoVisible && m_currentPhotoPath == oldPath && !openAdjacent(1) && !openAdjacent(-1)) {
+        closePhoto();
+    }
+}
+
+bool AppState::openAdjacent(int delta)
+{
+    const QString current = m_photoVisible ? m_currentPhotoPath : m_currentMediaPath;
+    const QStringList paths = m_browserModel.siblings(current);
+    const qsizetype index = paths.indexOf(current);
+    if (index < 0 || index + delta < 0 || index + delta >= paths.size()) {
+        return false;
+    }
+
+    openEntry(paths.at(index + delta), false, true);
+    return true;
 }
 
 void AppState::goBack()
 {
+    if (m_photoVisible) {
+        closePhoto();
+        return;
+    }
+
     if (m_playerVisible) {
         closePlayer();
         return;

@@ -11,7 +11,8 @@ finish-args:
   - --socket=pulseaudio
   - --device=dri
   - --device=all
-  - --filesystem=host:ro
+  # Write access is needed to move and delete files
+  - --filesystem=host
   - --persist=.local/share/deckplayer
 
 cleanup:
@@ -65,6 +66,25 @@ modules:
         tag: v7.360.1
         commit: cee9b076f2c63104ccfd497fa79c39a867293ec4
 
+  # Only used to build libdisplay-info
+  - name: hwdata
+    cleanup:
+      - '*'
+    sources:
+      - type: git
+        url: https://github.com/vcrhonek/hwdata.git
+        tag: v0.409
+        commit: 73fa04de426aefe192505fcbc6c24237a9fd9c9b
+
+  # Needed by mpv's DRM support, which VAAPI uses to share frames with OpenGL
+  - name: libdisplay-info
+    buildsystem: meson
+    sources:
+      - type: git
+        url: https://gitlab.freedesktop.org/emersion/libdisplay-info.git
+        tag: 0.2.0
+        commit: 66b802d05b374cd8f388dc6ad1e7ae4f08cb3300
+
   - name: mpv
     buildsystem: meson
     config-opts:
@@ -82,10 +102,10 @@ modules:
       - -Dlibavdevice=disabled
       - -Dvulkan=enabled
       - -Dshaderc=disabled
-      - -Ddrm=disabled
+      - -Ddrm=enabled
       - -Dgbm=disabled
-      - -Dvaapi=disabled
-      - -Dvaapi-drm=disabled
+      - -Dvaapi=enabled
+      - -Dvaapi-drm=enabled
       - -Dvaapi-wayland=disabled
       - -Dvaapi-x11=disabled
       - -Dx11=disabled

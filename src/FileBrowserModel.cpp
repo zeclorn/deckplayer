@@ -8,22 +8,24 @@
 
 namespace {
 
-QSet<QString> supportedExtensions()
+const QSet<QString> &videoExtensions()
 {
-    return {
-        QStringLiteral("mp4"),
-        QStringLiteral("m4v"),
-        QStringLiteral("mkv"),
-        QStringLiteral("avi"),
-        QStringLiteral("mov"),
-        QStringLiteral("webm"),
-        QStringLiteral("mpeg"),
-        QStringLiteral("mpg"),
-        QStringLiteral("ts"),
-        QStringLiteral("m2ts"),
-        QStringLiteral("wmv"),
-        QStringLiteral("flv")
+    static const QSet<QString> extensions {
+        QStringLiteral("mp4"), QStringLiteral("m4v"), QStringLiteral("mkv"), QStringLiteral("avi"),
+        QStringLiteral("mov"), QStringLiteral("webm"), QStringLiteral("mpeg"), QStringLiteral("mpg"),
+        QStringLiteral("ts"), QStringLiteral("m2ts"), QStringLiteral("wmv"), QStringLiteral("flv")
     };
+    return extensions;
+}
+
+const QSet<QString> &photoExtensions()
+{
+    static const QSet<QString> extensions {
+        QStringLiteral("jpg"), QStringLiteral("jpeg"), QStringLiteral("png"), QStringLiteral("webp"),
+        QStringLiteral("gif"), QStringLiteral("bmp"), QStringLiteral("tif"), QStringLiteral("tiff"),
+        QStringLiteral("heic"), QStringLiteral("heif"), QStringLiteral("avif"), QStringLiteral("jxl")
+    };
+    return extensions;
 }
 
 }
@@ -60,6 +62,8 @@ QVariant FileBrowserModel::data(const QModelIndex &index, int role) const
         return entry.isPlayable;
     case HiddenRole:
         return entry.isHidden;
+    case KindRole:
+        return entry.kind;
     default:
         return {};
     }
@@ -72,7 +76,8 @@ QHash<int, QByteArray> FileBrowserModel::roleNames() const
         {PathRole, "path"},
         {DirectoryRole, "isDirectory"},
         {PlayableRole, "isPlayable"},
-        {HiddenRole, "isHidden"}
+        {HiddenRole, "isHidden"},
+        {KindRole, "kind"}
     };
 }
 
@@ -129,6 +134,13 @@ void FileBrowserModel::goUp()
     setCurrentPath(dir.absolutePath());
 }
 
+void FileBrowserModel::refresh()
+{
+    emit aboutToRefresh();
+    reload();
+    emit refreshed();
+}
+
 void FileBrowserModel::reload()
 {
     beginResetModel();
@@ -153,7 +165,8 @@ void FileBrowserModel::reload()
             entry.name = info.fileName();
             entry.path = info.absoluteFilePath();
             entry.isDirectory = info.isDir();
-            entry.isPlayable = !entry.isDirectory && isLikelyMediaFile(info);
+            entry.kind = entry.isDirectory ? QString() : mediaKind(entry.path);
+            entry.isPlayable = !entry.kind.isEmpty();
             entry.isHidden = hidden;
 
             if (entry.isDirectory || entry.isPlayable) {
@@ -167,10 +180,41 @@ void FileBrowserModel::reload()
     endResetModel();
 }
 
-bool FileBrowserModel::isLikelyMediaFile(const QFileInfo &fileInfo)
+int FileBrowserModel::indexOfPath(const QString &path) const
 {
-    const QString extension = fileInfo.suffix().toLower();
-    return supportedExtensions().contains(extension);
+    for (int row = 0; row < m_entries.size(); ++row) {
+        if (m_entries.at(row).path == path) {
+            return row;
+        }
+    }
+    return -1;
+}
+
+QString FileBrowserModel::mediaKind(const QString &path)
+{
+    const QString extension = QFileInfo(path).suffix().toLower();
+    if (videoExtensions().contains(extension)) {
+        return QStringLiteral("video");
+    }
+    if (photoExtensions().contains(extension)) {
+        return QStringLiteral("photo");
+    }
+    if (extension == QLatin1String("raf")) {
+        return QStringLiteral("raw");
+    }
+    return {};
+}
+
+QStringList FileBrowserModel::siblings(const QString &path) const
+{
+    const bool video = mediaKind(path) == QLatin1String("video");
+    QStringList paths;
+    for (const Entry &entry : m_entries) {
+        if (entry.isPlayable && (entry.kind == QLatin1String("video")) == video) {
+            paths.append(entry.path);
+        }
+    }
+    return paths;
 }
 
 bool FileBrowserModel::entryLessThan(const Entry &left, const Entry &right)

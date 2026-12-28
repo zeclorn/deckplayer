@@ -25,7 +25,11 @@ DeckPlayer is a small local-first media browser and player aimed at Steam Deck G
 - Playback OSD feedback for pause/play, seek, subtitle changes, and audio track changes
 - Controller-friendly keyboard mappings that are easy to bind through Steam Input
 - Direct SDL gamepad input for Steam Deck controls and standard controllers
-- Volume control (LB/RB in player)
+- Volume control (D-pad up/down in player)
+- Progress bar with scrubbing by right stick, touch or mouse
+- Photo viewer with zoom and rotation, for JPEG, PNG, WebP, HEIC, TIFF and Fujifilm RAF (shows the JPEG stored in the raw file)
+- Hardware video decoding through VAAPI
+- Move files to another folder or drive, move them to the trash, or delete them permanently
 - Per-file playback resume (saves and restores position across sessions)
 - Exit confirmation hold gesture (hold B for 2 seconds) to prevent accidental closes
 
@@ -43,14 +47,16 @@ cmake --build build
 - Browser: arrows or D-pad move, `Enter` opens, `Escape` goes back
 - Browser: `W`/`S` also move, and `Q`/`E` or `Page Up`/`Page Down` jump faster through long folders
 - Browser: `D` also opens and `A` also goes back for Steam Input layouts that prefer face-button letters
-- Player: `Enter` or `P` pauses, `Left`/`Q` seeks backward, `Right`/`E` seeks forward
+- Player: `Enter` or `P` pauses, `Left`/`Right` seek 10 s (hold to go faster), `Q`/`E` seek 1 min, `Page Up`/`Page Down` open the previous/next video
 - Player: `X` cycles subtitles, `Y` cycles audio tracks, `Escape` exits playback
 - Window: `F` or `F11` toggles fullscreen
 
 Native gamepad controls are also supported:
 
 - Browser: D-pad or left stick moves, `A` opens, `B` goes back, `LB`/`RB` jumps faster
-- Player: `A` or `Start` pauses, D-pad/stick left or `LB` seeks backward, D-pad/stick right or `RB` seeks forward
+- Player: `A` or `Start` pauses, D-pad/left stick left and right seek 10 s (hold to go faster), right stick scrubs, `LB`/`RB` seek 1 min, `LT`/`RT` open the previous/next video
+- Files: `X` (or `M`, or a long press) opens the menu for a file; after choosing Move, open the target folder and press `Y` (or `V`). In a photo, the Menu button opens it
+- Photos: D-pad left/right or `LB`/`RB` change photo, `A` zooms, `LT`/`RT` zoom in steps, right stick moves, `X` rotates, `B` goes back
 - Player: `X` cycles subtitles, `Y` cycles audio tracks, `B` exits playback
 - Window: `Select` exits the app
 

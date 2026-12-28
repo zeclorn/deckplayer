@@ -38,7 +38,7 @@ ApplicationWindow {
 
     StackLayout {
         anchors.fill: parent
-        currentIndex: AppState.playerVisible ? 1 : 0
+        currentIndex: AppState.playerVisible ? 1 : AppState.photoVisible ? 2 : 0
 
         BrowserView {
             Layout.fillWidth: true
@@ -49,5 +49,14 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
         }
+
+        PhotoView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+        }
+    }
+
+    FileMenu {
+        anchors.fill: parent
     }
 }

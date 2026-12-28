@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(deckplayer VERSION 1.2.0 LANGUAGES CXX)
+project(deckplayer VERSION 1.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,7 +24,9 @@ qt_add_executable(deckplayer
     src/AppState.cpp
     src/ControllerInput.cpp
     src/FileBrowserModel.cpp
+    src/FileOperations.cpp
     src/MpvVideoItem.cpp
+    src/PhotoProvider.cpp
 )
 
 set_target_properties(deckplayer PROPERTIES
@@ -40,13 +42,18 @@ qt_add_qml_module(deckplayer
         qml/Main.qml
         qml/BrowserView.qml
         qml/PlayerView.qml
+        qml/PhotoView.qml
+        qml/SeekBar.qml
+        qml/FileMenu.qml
 )
 
 target_sources(deckplayer PRIVATE
     src/AppState.h
     src/ControllerInput.h
     src/FileBrowserModel.h
+    src/FileOperations.h
     src/MpvVideoItem.h
+    src/PhotoProvider.h
 )
 
 target_link_libraries(deckplayer
@@ -59,6 +66,12 @@ target_link_libraries(deckplayer
         PkgConfig::LIBMPV
         PkgConfig::SDL2
 )
+
+# Runs DECKPLAYER_SCRIPT ("action[*repeats] wait:ms shot:file.png ..."), for testing only
+option(DECKPLAYER_SELFTEST "Build with the scripted self-test" OFF)
+if(DECKPLAYER_SELFTEST)
+    target_compile_definitions(deckplayer PRIVATE DECKPLAYER_SELFTEST)
+endif()
 
 install(TARGETS deckplayer
     BUNDLE DESTINATION .
